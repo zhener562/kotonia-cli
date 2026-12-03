@@ -1593,6 +1593,7 @@ async fn run_daemon(args: DaemonArgs) -> ExitCode {
         approval,
         in_place: args.in_place,
         notifier,
+        workspace: None,
     };
     match daemon::run(config).await {
         Ok(()) => ExitCode::SUCCESS,

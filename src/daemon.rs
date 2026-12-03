@@ -87,6 +87,10 @@ pub struct DaemonConfig {
     /// When `None` the daemon trusts every incoming task — only safe with
     /// `--no-notifier` opt-in.
     pub notifier: Option<Arc<dyn Notifier>>,
+    /// Where agent tasks run. `None` = the daemon's current directory (the
+    /// CLI: wherever `kotonia-cli daemon` was started). kotonia-desktop sets
+    /// its own workspace, since a GUI app's cwd is arbitrary.
+    pub workspace: Option<std::path::PathBuf>,
 }
 
 /// Map of `approval_id → sync sender`. Inserted by [`WsApprovalHandler::ask`]
@@ -141,7 +145,10 @@ impl SessionRegistry {
         }
         let model = model_override.unwrap_or(&config.model);
         let use_claude_code = config.engine == "claude-code" || model == "claude-code";
-        let launch_cwd = std::env::current_dir().map_err(|e| format!("read cwd: {e}"))?;
+        let launch_cwd = match &config.workspace {
+            Some(dir) => dir.clone(),
+            None => std::env::current_dir().map_err(|e| format!("read cwd: {e}"))?,
+        };
         let workspace = if config.in_place {
             AgentWorkspace::in_place(launch_cwd)
         } else {
