@@ -190,17 +190,35 @@ fn outside_word(command: &str, cwd: &Path, roots: &[PathBuf]) -> Option<String> 
                 '\'' | '"' | '=' | '(' | ')' | ';' | '|' | '&' | '<' | '>' | ',' | '`'
             )
     });
-    for w in words {
-        if w.is_empty() || w.starts_with('-') || HARMLESS.contains(&w) {
+    for raw in words {
+        if raw.is_empty() || raw.starts_with('-') || HARMLESS.contains(&raw) {
             continue;
         }
-        if w.contains("://") {
+        if raw.contains("://") {
             continue; // a URL; egress is judged by the allowlist
         }
+        // Windows: `C:\Users\x`, `..\x`, `\\server\share` are paths too. Read
+        // backslashes as separators everywhere (a backslash in a Unix file
+        // name is rare, and this only errs toward asking). Without this, the
+        // v0.1.22 build treated `type C:\Users\me\secret.txt` as a plain word.
+        let w_owned = raw.replace('\\', "/");
+        let w = w_owned.as_str();
+        let is_drive = w.len() >= 3
+            && w.as_bytes()[0].is_ascii_alphabetic()
+            && w.as_bytes()[1] == b':'
+            && w.as_bytes()[2] == b'/';
+        let names_home = w.contains("%USERPROFILE%")
+            || w.contains("%HOMEPATH%")
+            || w.contains("$env:USERPROFILE")
+            || w.contains("$env:HOME");
         let candidate: Option<PathBuf> = if let Some(rest) = w.strip_prefix("~/") {
             home.as_ref().map(|h| h.join(rest))
-        } else if w == "~" || w.contains("$HOME") || w.contains("${HOME}") {
+        } else if w == "~" || w.contains("$HOME") || w.contains("${HOME}") || names_home {
             Some(home.clone().unwrap_or_else(|| PathBuf::from("/")))
+        } else if is_drive {
+            // An absolute Windows path. On Unix it resolves to nowhere inside
+            // the roots, so it is asked about; on Windows it resolves normally.
+            Some(PathBuf::from(raw))
         } else if w.starts_with('/') {
             Some(PathBuf::from(w))
         } else if w.contains('/') || w == ".." || cwd.join(w).exists() {
@@ -212,7 +230,7 @@ fn outside_word(command: &str, cwd: &Path, roots: &[PathBuf]) -> Option<String> 
         };
         if let Some(p) = candidate {
             if !inside(&resolve(&p), roots) {
-                return Some(w.to_string());
+                return Some(raw.to_string());
             }
         }
     }
@@ -275,6 +293,48 @@ mod tests {
         assert_eq!(decide(&cmd, &ws, &roots), Decision::Allow);
     }
 
+    #[test]
+    fn windows_paths_are_paths() {
+        let (_t, ws, _p) = setup();
+        let roots = vec![ws.clone()];
+        for cmd in [
+            r"type C:\Users\me\secret.txt",
+            "type C:/Users/me/secret.txt",
+            r"del ..\..\important.txt",
+            r"copy x \\server\share\x",
+            r"dir %USERPROFILE%\.ssh",
+            r"Get-Content $env:USERPROFILE\.ssh\id_rsa",
+        ] {
+            assert!(
+                matches!(decide(cmd, &ws, &roots), Decision::AskUser { .. }),
+                "{cmd}"
+            );
+        }
+    }
+
+    /// On real Windows (the CI's win32 job runs tests named `win32_bash*`):
+    /// drive paths resolve normally, and a relative path inside stays inside.
+    #[cfg(windows)]
+    #[test]
+    fn win32_bash_folder_mode_reads_windows_paths() {
+        let (_t, ws, _p) = setup();
+        std::fs::create_dir_all(ws.join("sub")).unwrap();
+        std::fs::write(ws.join("sub").join("x.txt"), "x").unwrap();
+        let roots = vec![ws.clone()];
+        assert!(matches!(
+            decide(r"type C:\Windows\win.ini", &ws, &roots),
+            Decision::AskUser { .. }
+        ));
+        assert!(matches!(
+            decide(r"rm ..\..\x.txt", &ws, &roots),
+            Decision::AskUser { .. }
+        ));
+        assert_eq!(decide(r"rm sub\x.txt", &ws, &roots), Decision::Allow);
+        let inside = format!("rm {}", ws.join("sub").join("x.txt").display());
+        assert_eq!(decide(&inside, &ws, &roots), Decision::Allow, "{inside}");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_symlink_out_of_the_workspace_counts_as_outside() {
         let (_t, ws, pics) = setup();
