@@ -108,6 +108,31 @@ This runs headless against a local fixture and checks Japanese input, submission
 navigation, popups, scrolling, screenshots, secret-field masking, stale/covered
 elements and browser/profile cleanup.
 
+## Desktop screenshots
+
+The native agent's `screenshot()` tool captures the PC desktop, saves a unique
+`kotonia-screen-*.png` in the workspace and attaches the image to the next model
+turn. It asks for approval (including via the paired phone for daemon tasks),
+except in interactive `auto` mode. The image may contain private information;
+it is sent to the configured model. Failed or denied captures cannot be retried
+with this tool until the next user turn.
+
+Linux uses xdg-desktop-portal, including GNOME/Wayland; a running graphical user
+session and portal service are required. OS permission dialogs may need attention
+on the PC. macOS uses `screencapture` and requires Screen Recording permission;
+Windows uses PowerShell/System.Drawing and requires an unlocked desktop. No
+alternative shell capture methods are probed on failure. Screen content is
+treated as untrusted input, including for memory writes. This tool belongs to
+the native engine; Claude Code and the legacy delimiter engine have their own
+tool surfaces. A local saved path does not itself display an image in phone chat.
+
+Explicit real-desktop integration test (captures the screen; temporary image is
+removed after the test):
+
+```sh
+cargo test --lib screenshot_tool_real_round_trip -- --ignored --nocapture
+```
+
 ## Authentication
 
 `kotonia-cli login` pairs your machine with a kotonia.ai account via an

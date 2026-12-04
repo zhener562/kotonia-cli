@@ -11,5 +11,6 @@ pub mod judge;
 pub mod parse;
 pub mod prompt;
 pub mod provider;
+pub mod screenshot;
 pub mod wire;
 pub mod worktree;
