@@ -22,6 +22,10 @@ pub enum ApprovalMode {
     All,
     Allowlist,
     Smart,
+    /// Inside the trusted folders (the workspace plus folders the user added
+    /// on the PC) file operations run without asking; anything reaching
+    /// outside is asked about (`super::folders`).
+    Folder,
     Auto,
 }
 
@@ -31,6 +35,7 @@ impl ApprovalMode {
             "all" | "ask" => Some(ApprovalMode::All),
             "allowlist" | "default" => Some(ApprovalMode::Allowlist),
             "smart" => Some(ApprovalMode::Smart),
+            "folder" | "trusted" => Some(ApprovalMode::Folder),
             "auto" | "yolo" | "full-auto" => Some(ApprovalMode::Auto),
             _ => None,
         }
@@ -43,6 +48,7 @@ impl fmt::Display for ApprovalMode {
             ApprovalMode::All => f.write_str("all"),
             ApprovalMode::Allowlist => f.write_str("allowlist"),
             ApprovalMode::Smart => f.write_str("smart"),
+            ApprovalMode::Folder => f.write_str("folder"),
             ApprovalMode::Auto => f.write_str("auto"),
         }
     }
@@ -72,6 +78,13 @@ pub fn decide(mode: ApprovalMode, command: &str) -> Decision {
                 .to_string(),
         };
     }
+    // The trusted-folder list decides what `folder` mode waves through; an
+    // agent that could edit it could trust `/`.
+    if super::folders::command_touches_config(command) {
+        return Decision::Refuse {
+            reason: "the trusted-folder list can only be changed by the user on the PC".to_string(),
+        };
+    }
     match mode {
         ApprovalMode::Auto => Decision::Allow,
         ApprovalMode::All => Decision::AskUser {
@@ -79,7 +92,11 @@ pub fn decide(mode: ApprovalMode, command: &str) -> Decision {
         },
         // Smart starts from the allowlist's answer; the agent sends the
         // asks (and outside-the-workspace reads) to the safety review.
-        ApprovalMode::Allowlist | ApprovalMode::Smart => allowlist_decide(command),
+        // Folder mode needs the cwd and roots (`folders::decide`, from the
+        // agent); without them it is the allowlist.
+        ApprovalMode::Allowlist | ApprovalMode::Smart | ApprovalMode::Folder => {
+            allowlist_decide(command)
+        }
     }
 }
 
@@ -140,6 +157,14 @@ pub fn reaches_outside(command: &str, workspace: &std::path::Path) -> bool {
         }
     }
     false
+}
+
+/// Why the allowlist would ask about the command, or None when it allows it.
+pub(crate) fn allowlist_reason(command: &str) -> Option<String> {
+    match allowlist_decide(command) {
+        Decision::AskUser { reason } | Decision::Refuse { reason } => Some(reason),
+        Decision::Allow => None,
+    }
 }
 
 fn allowlist_decide(command: &str) -> Decision {

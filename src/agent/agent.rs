@@ -509,6 +509,15 @@ impl Agent {
             return Decision::Refuse { reason };
         }
         let decision = decide(self.config.approval, command);
+        if self.config.approval == ApprovalMode::Folder {
+            if let Decision::Refuse { .. } = decision {
+                return decision;
+            }
+            let cwd = self.executor.cwd().to_path_buf();
+            let mut roots = super::folders::load();
+            roots.push(std::fs::canonicalize(&cwd).unwrap_or(cwd.clone()));
+            return super::folders::decide(command, &cwd, &roots);
+        }
         if self.config.approval != ApprovalMode::Smart {
             return decision;
         }
@@ -1877,6 +1886,30 @@ complete arguments; if you were writing a long script, write it in smaller steps
             }
             ApprovalMode::Allowlist | ApprovalMode::Smart => {
                 Some("edit outside the workspace".to_string())
+            }
+            // Trusted folders (the workspace plus the user's list); the list
+            // itself is never editable by the agent.
+            ApprovalMode::Folder if super::folders::command_touches_config(&path_str) => {
+                sink.emit(Event::BashSkipped {
+                    command: label,
+                    reason: "the trusted-folder list is changed only on the PC".to_string(),
+                });
+                return Ok((
+                    "Refused without running: the trusted-folder list can only be changed by \
+                     the user on the PC."
+                        .to_string(),
+                    true,
+                ));
+            }
+            ApprovalMode::Folder => {
+                let cwd = self.executor.cwd().to_path_buf();
+                let mut roots = super::folders::load();
+                roots.push(std::fs::canonicalize(&cwd).unwrap_or(cwd));
+                if super::folders::path_is_trusted(&path, &roots) {
+                    None
+                } else {
+                    Some("edit outside the trusted folders".to_string())
+                }
             }
         };
         if let Some(reason) = ask {

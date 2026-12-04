@@ -5,6 +5,7 @@ pub mod claude_code;
 pub mod compaction;
 pub mod dispatch;
 pub mod edit;
+pub mod folders;
 pub mod history;
 pub mod judge;
 pub mod parse;
