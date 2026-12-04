@@ -309,6 +309,15 @@ mod tests {
     }
 
     #[test]
+    fn trusting_the_root_or_the_home_folder_is_refused() {
+        // Both fail before anything is written.
+        assert!(save(&[PathBuf::from("/")]).is_err());
+        if let Some(home) = dirs::home_dir() {
+            assert!(save(&[home]).is_err());
+        }
+    }
+
+    #[test]
     fn the_trusted_list_itself_is_named_off_limits() {
         assert!(command_touches_config(
             "echo '{\"folders\":[\"/\"]}' > ~/.kotonia/trusted_folders.json"
