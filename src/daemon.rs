@@ -627,6 +627,7 @@ async fn run_agent_task(
         task_id: task_id.clone(),
         out_tx: out_tx.clone(),
         pending,
+        asked: 0,
     };
 
     if let Err(e) = state
@@ -663,14 +664,31 @@ impl EventSink for WsEventSink {
     }
 }
 
+/// Approvals one remote task may send to the person (2026-12-04). A task that
+/// cannot be done (a screenshot on GNOME Wayland, where the shell refuses
+/// unprivileged captures) kept trying other ways and sent about 8 approval
+/// cards in a row. Past this, the daemon refuses on the spot without asking;
+/// the agent then runs out of iterations or gives a final answer.
+const MAX_APPROVALS_PER_TASK: u32 = 3;
+
 struct WsApprovalHandler {
     task_id: String,
     out_tx: mpsc::UnboundedSender<DeviceMsg>,
     pending: PendingApprovals,
+    asked: u32,
 }
 
 impl ApprovalHandler for WsApprovalHandler {
     fn ask(&mut self, command: &str, reason: &str) -> ApprovalOutcome {
+        if self.asked >= MAX_APPROVALS_PER_TASK {
+            eprintln!(
+                "[daemon] task {} asked for more than {MAX_APPROVALS_PER_TASK} approvals; refusing `{}` without asking",
+                short(&self.task_id),
+                command.chars().take(80).collect::<String>()
+            );
+            return ApprovalOutcome::Deny;
+        }
+        self.asked += 1;
         let approval_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = std::sync::mpsc::channel::<bool>();
 
@@ -723,6 +741,20 @@ fn http_to_ws_url(server: &str, device_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn past_the_cap_a_task_is_refused_without_asking_the_phone() {
+        use crate::agent::agent::{ApprovalHandler, ApprovalOutcome};
+        let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut handler = super::WsApprovalHandler {
+            task_id: "t".into(),
+            out_tx,
+            pending: Default::default(),
+            asked: super::MAX_APPROVALS_PER_TASK,
+        };
+        assert_eq!(handler.ask("rm x", "reason"), ApprovalOutcome::Deny);
+        assert!(out_rx.try_recv().is_err(), "nothing was sent to the phone");
+    }
     use super::*;
 
     #[test]

@@ -347,6 +347,19 @@ fn is_known_safe(segment: &str, leader: &str) -> bool {
     }
     // Single-word builtins / read-only inspection / standard build & test commands.
     const SAFE_LEADERS: &[&str] = &[
+        // moving around: only changes this shell's directory (paths are
+        // still judged where a mode looks at them, e.g. folder mode)
+        "cd",
+        "pushd",
+        "popd",
+        // read-only display / system inspection
+        "xdpyinfo",
+        "xwininfo",
+        "xprop",
+        "lscpu",
+        "lsblk",
+        "free",
+        "uptime",
         // file & dir inspection
         "ls",
         "cat",
